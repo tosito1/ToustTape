@@ -2,7 +2,7 @@ plugins {
     id 'com.android.application'
 }
 
-def navidromeUrl = project.findProperty("NAVIDROME_URL") ?: "https://musica.tudominio.com"
+def navidromeUrl = project.findProperty("NAVIDROME_URL") ?: "http://tosito-pc:4533/"
 
 android {
     namespace 'com.toust.tape'

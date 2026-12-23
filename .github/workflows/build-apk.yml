@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       navidrome_url:
-        description: 'URL de tu servidor Navidrome (ej: https://musica.tudominio.com)'
+        description: 'URL de tu servidor Navidrome (ej: http://tosito-pc:4533/ o https://musica.tudominio.com)'
         required: false
-        default: 'https://musica.tudominio.com'
+        default: 'http://tosito-pc:4533/'
         type: string
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
 
       - name: Build Debug APK
         env:
-          NAVIDROME_URL: ${{ github.event.inputs.navidrome_url || 'https://musica.tudominio.com' }}
+          NAVIDROME_URL: ${{ github.event.inputs.navidrome_url || 'http://tosito-pc:4533/' }}
         run: |
           gradle assembleDebug -PNAVIDROME_URL="$NAVIDROME_URL" --no-daemon
 
