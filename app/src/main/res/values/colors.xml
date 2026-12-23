@@ -1,0 +1,11 @@
+<resources>
+    <color name="tt_bg">#0E0E11</color>
+    <color name="tt_surface">#18181D</color>
+    <color name="tt_surface_high">#222229</color>
+    <color name="tt_accent">#F5A623</color>
+    <color name="tt_accent_soft">#33F5A623</color>
+    <color name="tt_text_primary">#F5F5F7</color>
+    <color name="tt_text_secondary">#9E9EA8</color>
+    <color name="tt_divider">#2A2A33</color>
+    <color name="tt_error">#FF5A5F</color>
+</resources>
