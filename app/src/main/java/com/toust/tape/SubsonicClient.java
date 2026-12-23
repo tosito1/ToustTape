@@ -108,25 +108,58 @@ public class SubsonicClient {
         }
     }
 
-    private JSONObject fetchJson(String fullUrl) throws Exception {
+    public void fetchRawDiagnostics(String samplePlaylistId, Callback<String> cb) {
+        executor.execute(() -> {
+            StringBuilder out = new StringBuilder();
+            String[] tests = new String[] {
+                "getMusicFolders", "",
+                "getAlbumList2", "type=alphabeticalByName&size=3",
+                "getRandomSongs", "size=3",
+                "getPlaylists", ""
+            };
+            for (int i = 0; i < tests.length; i += 2) {
+                String ep = tests[i];
+                String q = tests[i + 1];
+                try {
+                    String raw = fetchRaw(buildUrl(ep, q));
+                    if (raw.length() > 350) raw = raw.substring(0, 350) + "...";
+                    out.append("=== ").append(ep).append(" ===\n").append(raw).append("\n\n");
+                } catch (Exception e) {
+                    out.append("=== ").append(ep).append(" ERROR ===\n").append(e.getMessage()).append("\n\n");
+                }
+            }
+            if (samplePlaylistId != null && !samplePlaylistId.isEmpty()) {
+                try {
+                    String raw = fetchRaw(buildUrl("getPlaylist", "id=" + URLEncoder.encode(samplePlaylistId, "UTF-8")));
+                    if (raw.length() > 450) raw = raw.substring(0, 450) + "...";
+                    out.append("=== getPlaylist ===\n").append(raw).append("\n");
+                } catch (Exception e) {
+                    out.append("=== getPlaylist ERROR ===\n").append(e.getMessage()).append("\n");
+                }
+            }
+            mainHandler.post(() -> cb.onSuccess(out.toString()));
+        });
+    }
+
+    private String fetchRaw(String fullUrl) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(12000);
         conn.setRequestMethod("GET");
         int code = conn.getResponseCode();
-        if (code != 200) {
-            throw new Exception("HTTP " + code);
-        }
+        if (code != 200) throw new Exception("HTTP " + code);
         BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
         StringBuilder sb = new StringBuilder();
         String line;
-        while ((line = br.readLine()) != null) {
-            sb.append(line);
-        }
+        while ((line = br.readLine()) != null) sb.append(line);
         br.close();
         conn.disconnect();
+        return sb.toString();
+    }
 
-        JSONObject root = new JSONObject(sb.toString());
+    private JSONObject fetchJson(String fullUrl) throws Exception {
+        String body = fetchRaw(fullUrl);
+        JSONObject root = new JSONObject(body);
         JSONObject resp = root.getJSONObject("subsonic-response");
         String status = resp.optString("status", "failed");
         if (!"ok".equalsIgnoreCase(status)) {

@@ -266,6 +266,10 @@ public class MainActivity extends AppCompatActivity {
     private void setupListeners() {
         btnBackDetail.setOnClickListener(v -> closeDetail());
         btnLogout.setOnClickListener(v -> confirmLogout());
+        tvHeaderTitle.setOnLongClickListener(v -> {
+            showDiagnosticsDialog(null);
+            return true;
+        });
 
         bottomNav.setOnItemSelectedListener(item -> {
             currentTabId = item.getItemId();
@@ -494,6 +498,7 @@ public class MainActivity extends AppCompatActivity {
                 pbGlobal.setVisibility(View.GONE);
                 if (result.isEmpty()) {
                     Toast.makeText(MainActivity.this, "Playlist vacía (0 canciones recibidas de " + playlist.songCount + ")", Toast.LENGTH_LONG).show();
+                    showDiagnosticsDialog(playlist.id);
                 }
             }
             @Override
@@ -641,6 +646,31 @@ public class MainActivity extends AppCompatActivity {
         long m = totalSec / 60L;
         long s = totalSec % 60L;
         return m + ":" + (s < 10 ? "0" + s : s);
+    }
+
+    private void showDiagnosticsDialog(String samplePlaylistId) {
+        client.fetchRawDiagnostics(samplePlaylistId, new SubsonicClient.Callback<String>() {
+            @Override
+            public void onSuccess(String report) {
+                new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Diagnóstico API Navidrome")
+                    .setMessage(report)
+                    .setPositiveButton("Copiar", (d, w) -> {
+                        android.content.ClipboardManager cm =
+                            (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (cm != null) {
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("ToustTape Diag", report));
+                            Toast.makeText(MainActivity.this, "Copiado al portapapeles", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton("Cerrar", null)
+                    .show();
+            }
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     private void confirmLogout() {
