@@ -348,6 +348,9 @@ public class MainActivity extends AppCompatActivity {
                         public void onSuccess(List<Models.Album> fallback) {
                             recentAdapter.setItems(fallback);
                             pbGlobal.setVisibility(View.GONE);
+                            if (fallback.isEmpty()) {
+                                Toast.makeText(MainActivity.this, "Inicio: el servidor devolvió 0 álbumes", Toast.LENGTH_LONG).show();
+                            }
                         }
                         @Override
                         public void onError(String message) {
@@ -382,6 +385,9 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onSuccess(List<Models.Song> result) {
                 quickMixAdapter.setItems(result);
+                if (result.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Mix rápido: 0 canciones recibidas", Toast.LENGTH_LONG).show();
+                }
             }
             @Override
             public void onError(String message) {
@@ -398,6 +404,9 @@ public class MainActivity extends AppCompatActivity {
                 libraryLoaded = true;
                 libraryAdapter.setItems(result);
                 pbGlobal.setVisibility(View.GONE);
+                if (result.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Álbumes: el servidor devolvió 0 álbumes", Toast.LENGTH_LONG).show();
+                }
             }
             @Override
             public void onError(String message) {
@@ -456,6 +465,9 @@ public class MainActivity extends AppCompatActivity {
             public void onSuccess(List<Models.Song> result) {
                 detailSongAdapter.setItems(result);
                 pbGlobal.setVisibility(View.GONE);
+                if (result.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Álbum vacío (0 canciones recibidas)", Toast.LENGTH_LONG).show();
+                }
             }
             @Override
             public void onError(String message) {
@@ -480,6 +492,9 @@ public class MainActivity extends AppCompatActivity {
             public void onSuccess(List<Models.Song> result) {
                 detailSongAdapter.setItems(result);
                 pbGlobal.setVisibility(View.GONE);
+                if (result.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Playlist vacía (0 canciones recibidas de " + playlist.songCount + ")", Toast.LENGTH_LONG).show();
+                }
             }
             @Override
             public void onError(String message) {
