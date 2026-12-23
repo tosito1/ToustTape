@@ -6,6 +6,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -35,13 +36,20 @@ public class SubsonicClient {
         this.session = session;
     }
 
+    private String cleanBaseUrl(String url) {
+        String cleanUrl = url.trim();
+        while (cleanUrl.endsWith("/")) cleanUrl = cleanUrl.substring(0, cleanUrl.length() - 1);
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            cleanUrl = "http://" + cleanUrl;
+        }
+        return cleanUrl;
+    }
+
     private String generateSalt() {
         byte[] bytes = new byte[6];
         random.nextBytes(bytes);
         StringBuilder sb = new StringBuilder();
-        for (byte b : bytes) {
-            sb.append(String.format("%02x", b));
-        }
+        for (byte b : bytes) sb.append(String.format("%02x", b));
         return sb.toString();
     }
 
@@ -50,51 +58,39 @@ public class SubsonicClient {
             MessageDigest md = MessageDigest.getInstance("MD5");
             byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
+            for (byte b : digest) sb.append(String.format("%02x", b));
             return sb.toString();
         } catch (Exception e) {
             return "";
         }
     }
 
-    private String buildAuthQuery(String serverUrl, String user, String pass) {
-        String salt = generateSalt();
-        String token = md5(pass + salt);
+    private String buildSubsonicAuthQuery() {
+        String user = session.getUsername();
+        String salt = session.getSubsonicSalt();
+        String token = session.getSubsonicToken();
+        if (salt.isEmpty() || token.isEmpty()) {
+            salt = generateSalt();
+            token = md5(session.getPassword() + salt);
+        }
         try {
             return "u=" + URLEncoder.encode(user, "UTF-8")
-                + "&t=" + token
-                + "&s=" + salt
+                + "&t=" + URLEncoder.encode(token, "UTF-8")
+                + "&s=" + URLEncoder.encode(salt, "UTF-8")
                 + "&v=" + API_VERSION
-                + "&c=" + CLIENT_NAME
-                + "&f=json";
+                + "&c=" + CLIENT_NAME;
         } catch (Exception e) {
-            return "u=" + user + "&t=" + token + "&s=" + salt + "&v=" + API_VERSION + "&c=" + CLIENT_NAME + "&f=json";
+            return "u=" + user + "&t=" + token + "&s=" + salt + "&v=" + API_VERSION + "&c=" + CLIENT_NAME;
         }
-    }
-
-    private String buildUrl(String endpoint, String extraQuery) {
-        String base = session.getServerUrl();
-        String ep = endpoint.endsWith(".view") ? endpoint : endpoint + ".view";
-        String auth = buildAuthQuery(base, session.getUsername(), session.getPassword());
-        return base + "/rest/" + ep + "?" + auth + (extraQuery != null && !extraQuery.isEmpty() ? "&" + extraQuery : "");
-    }
-
-    private JSONArray optArray(JSONObject parent, String key) {
-        JSONArray result = new JSONArray();
-        if (parent == null || !parent.has(key)) return result;
-        JSONArray arr = parent.optJSONArray(key);
-        if (arr != null) return arr;
-        JSONObject obj = parent.optJSONObject(key);
-        if (obj != null) result.put(obj);
-        return result;
     }
 
     public String getCoverArtUrl(String coverArtId, int size) {
         if (coverArtId == null || coverArtId.isEmpty()) return null;
         try {
-            return buildUrl("getCoverArt", "id=" + URLEncoder.encode(coverArtId, "UTF-8") + "&size=" + size);
+            return session.getServerUrl() + "/rest/getCoverArt.view?"
+                + buildSubsonicAuthQuery()
+                + "&id=" + URLEncoder.encode(coverArtId, "UTF-8")
+                + "&size=" + size;
         } catch (Exception e) {
             return null;
         }
@@ -102,52 +98,77 @@ public class SubsonicClient {
 
     public String getStreamUrl(String songId) {
         try {
-            return buildUrl("stream", "id=" + URLEncoder.encode(songId, "UTF-8"));
+            return session.getServerUrl() + "/rest/stream.view?"
+                + buildSubsonicAuthQuery()
+                + "&id=" + URLEncoder.encode(songId, "UTF-8");
         } catch (Exception e) {
             return "";
         }
     }
 
-    public void fetchRawDiagnostics(String samplePlaylistId, Callback<String> cb) {
-        executor.execute(() -> {
-            StringBuilder out = new StringBuilder();
-            String[] tests = new String[] {
-                "getMusicFolders", "",
-                "getAlbumList2", "type=alphabeticalByName&size=3",
-                "getRandomSongs", "size=3",
-                "getPlaylists", ""
-            };
-            for (int i = 0; i < tests.length; i += 2) {
-                String ep = tests[i];
-                String q = tests[i + 1];
-                try {
-                    String raw = fetchRaw(buildUrl(ep, q));
-                    if (raw.length() > 350) raw = raw.substring(0, 350) + "...";
-                    out.append("=== ").append(ep).append(" ===\n").append(raw).append("\n\n");
-                } catch (Exception e) {
-                    out.append("=== ").append(ep).append(" ERROR ===\n").append(e.getMessage()).append("\n\n");
-                }
-            }
-            if (samplePlaylistId != null && !samplePlaylistId.isEmpty()) {
-                try {
-                    String raw = fetchRaw(buildUrl("getPlaylist", "id=" + URLEncoder.encode(samplePlaylistId, "UTF-8")));
-                    if (raw.length() > 450) raw = raw.substring(0, 450) + "...";
-                    out.append("=== getPlaylist ===\n").append(raw).append("\n");
-                } catch (Exception e) {
-                    out.append("=== getPlaylist ERROR ===\n").append(e.getMessage()).append("\n");
-                }
-            }
-            mainHandler.post(() -> cb.onSuccess(out.toString()));
-        });
-    }
-
-    private String fetchRaw(String fullUrl) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+    private JSONObject loginBlocking(String baseUrl, String user, String pass) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(baseUrl + "/auth/login").openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(12000);
-        conn.setRequestMethod("GET");
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setRequestProperty("Content-Type", "application/json");
+
+        JSONObject body = new JSONObject();
+        body.put("username", user.trim());
+        body.put("password", pass);
+
+        OutputStream os = conn.getOutputStream();
+        os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+        os.close();
+
         int code = conn.getResponseCode();
-        if (code != 200) throw new Exception("HTTP " + code);
+        if (code != 200) {
+            throw new Exception(code == 401 ? "Usuario o contraseña incorrectos" : "HTTP " + code);
+        }
+        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        conn.disconnect();
+
+        JSONObject json = new JSONObject(sb.toString());
+        session.saveTokens(
+            json.optString("token", ""),
+            json.optString("subsonicToken", ""),
+            json.optString("subsonicSalt", "")
+        );
+        return json;
+    }
+
+    private String ensureJwt() throws Exception {
+        String token = session.getJwtToken();
+        if (token.isEmpty()) {
+            JSONObject res = loginBlocking(session.getServerUrl(), session.getUsername(), session.getPassword());
+            token = res.optString("token", "");
+        }
+        return token;
+    }
+
+    private String fetchApiRaw(String pathAndQuery, boolean allowRetry) throws Exception {
+        String token = ensureJwt();
+        HttpURLConnection conn = (HttpURLConnection) new URL(session.getServerUrl() + pathAndQuery).openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(15000);
+        conn.setRequestMethod("GET");
+        conn.setRequestProperty("X-ND-Authorization", "Bearer " + token);
+
+        int code = conn.getResponseCode();
+        if (code == 401 && allowRetry) {
+            conn.disconnect();
+            loginBlocking(session.getServerUrl(), session.getUsername(), session.getPassword());
+            return fetchApiRaw(pathAndQuery, false);
+        }
+        if (code != 200) {
+            conn.disconnect();
+            throw new Exception("HTTP " + code + " en " + pathAndQuery);
+        }
         BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
         StringBuilder sb = new StringBuilder();
         String line;
@@ -157,29 +178,16 @@ public class SubsonicClient {
         return sb.toString();
     }
 
-    private JSONObject fetchJson(String fullUrl) throws Exception {
-        String body = fetchRaw(fullUrl);
-        JSONObject root = new JSONObject(body);
-        JSONObject resp = root.getJSONObject("subsonic-response");
-        String status = resp.optString("status", "failed");
-        if (!"ok".equalsIgnoreCase(status)) {
-            JSONObject err = resp.optJSONObject("error");
-            String msg = err != null ? err.optString("message", "Error de autenticación") : "Error del servidor";
-            throw new Exception(msg);
-        }
-        return resp;
+    private JSONArray fetchApiArray(String pathAndQuery) throws Exception {
+        String raw = fetchApiRaw(pathAndQuery, true);
+        return new JSONArray(raw);
     }
 
     public void testLogin(String serverUrl, String user, String pass, Callback<Boolean> cb) {
         executor.execute(() -> {
             try {
-                String cleanUrl = serverUrl.trim();
-                while (cleanUrl.endsWith("/")) cleanUrl = cleanUrl.substring(0, cleanUrl.length() - 1);
-                if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-                    cleanUrl = "http://" + cleanUrl;
-                }
-                String url = cleanUrl + "/rest/ping.view?" + buildAuthQuery(cleanUrl, user.trim(), pass);
-                fetchJson(url);
+                String base = cleanBaseUrl(serverUrl);
+                loginBlocking(base, user, pass);
                 mainHandler.post(() -> cb.onSuccess(true));
             } catch (Exception e) {
                 mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "No se pudo conectar"));
@@ -190,20 +198,22 @@ public class SubsonicClient {
     public void getAlbumList(String type, int size, Callback<List<Models.Album>> cb) {
         executor.execute(() -> {
             try {
-                JSONObject resp = fetchJson(buildUrl("getAlbumList2", "type=" + type + "&size=" + size));
+                String sort = "name";
+                String order = "ASC";
+                if ("recent".equals(type)) {
+                    sort = "play_date";
+                    order = "DESC";
+                } else if ("newest".equals(type)) {
+                    sort = "recently_added";
+                    order = "DESC";
+                } else if ("random".equals(type)) {
+                    sort = "random";
+                    order = "ASC";
+                }
+                JSONArray arr = fetchApiArray("/api/album?_start=0&_end=" + size + "&_sort=" + sort + "&_order=" + order);
                 List<Models.Album> list = new ArrayList<>();
-                JSONObject albumList = resp.optJSONObject("albumList2");
-                JSONArray arr = optArray(albumList, "album");
                 for (int i = 0; i < arr.length(); i++) {
                     list.add(parseAlbum(arr.getJSONObject(i)));
-                }
-                if (list.isEmpty()) {
-                    JSONObject resp1 = fetchJson(buildUrl("getAlbumList", "type=" + type + "&size=" + size));
-                    JSONObject albumList1 = resp1.optJSONObject("albumList");
-                    JSONArray arr1 = optArray(albumList1, "album");
-                    for (int i = 0; i < arr1.length(); i++) {
-                        list.add(parseAlbum(arr1.getJSONObject(i)));
-                    }
                 }
                 mainHandler.post(() -> cb.onSuccess(list));
             } catch (Exception e) {
@@ -215,10 +225,9 @@ public class SubsonicClient {
     public void getAlbumSongs(String albumId, Callback<List<Models.Song>> cb) {
         executor.execute(() -> {
             try {
-                JSONObject resp = fetchJson(buildUrl("getAlbum", "id=" + URLEncoder.encode(albumId, "UTF-8")));
+                String q = "/api/song?_start=0&_end=300&_sort=trackNumber&_order=ASC&album_id=" + URLEncoder.encode(albumId, "UTF-8");
+                JSONArray arr = fetchApiArray(q);
                 List<Models.Song> songs = new ArrayList<>();
-                JSONObject album = resp.optJSONObject("album");
-                JSONArray arr = optArray(album, "song");
                 for (int i = 0; i < arr.length(); i++) {
                     songs.add(parseSong(arr.getJSONObject(i)));
                 }
@@ -232,10 +241,8 @@ public class SubsonicClient {
     public void getRandomSongs(int size, Callback<List<Models.Song>> cb) {
         executor.execute(() -> {
             try {
-                JSONObject resp = fetchJson(buildUrl("getRandomSongs", "size=" + size));
+                JSONArray arr = fetchApiArray("/api/song?_start=0&_end=" + size + "&_sort=random&_order=ASC");
                 List<Models.Song> songs = new ArrayList<>();
-                JSONObject randomSongs = resp.optJSONObject("randomSongs");
-                JSONArray arr = optArray(randomSongs, "song");
                 for (int i = 0; i < arr.length(); i++) {
                     songs.add(parseSong(arr.getJSONObject(i)));
                 }
@@ -249,17 +256,16 @@ public class SubsonicClient {
     public void getPlaylists(Callback<List<Models.Playlist>> cb) {
         executor.execute(() -> {
             try {
-                JSONObject resp = fetchJson(buildUrl("getPlaylists", ""));
+                JSONArray arr = fetchApiArray("/api/playlist?_start=0&_end=200&_sort=name&_order=ASC");
                 List<Models.Playlist> list = new ArrayList<>();
-                JSONObject playlists = resp.optJSONObject("playlists");
-                JSONArray arr = optArray(playlists, "playlist");
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.getJSONObject(i);
+                    String id = o.optString("id");
                     list.add(new Models.Playlist(
-                        o.optString("id"),
+                        id,
                         o.optString("name", "Playlist"),
                         o.optInt("songCount", 0),
-                        o.optString("coverArt", "")
+                        "pl-" + id
                     ));
                 }
                 mainHandler.post(() -> cb.onSuccess(list));
@@ -272,10 +278,9 @@ public class SubsonicClient {
     public void getPlaylistSongs(String playlistId, Callback<List<Models.Song>> cb) {
         executor.execute(() -> {
             try {
-                JSONObject resp = fetchJson(buildUrl("getPlaylist", "id=" + URLEncoder.encode(playlistId, "UTF-8")));
+                String q = "/api/playlist/" + URLEncoder.encode(playlistId, "UTF-8") + "/tracks?_start=0&_end=1000&_sort=id&_order=ASC";
+                JSONArray arr = fetchApiArray(q);
                 List<Models.Song> songs = new ArrayList<>();
-                JSONObject playlist = resp.optJSONObject("playlist");
-                JSONArray arr = optArray(playlist, "entry");
                 for (int i = 0; i < arr.length(); i++) {
                     songs.add(parseSong(arr.getJSONObject(i)));
                 }
@@ -289,15 +294,13 @@ public class SubsonicClient {
     public void search(String query, Callback<Models.SearchResult> cb) {
         executor.execute(() -> {
             try {
-                String q = "query=" + URLEncoder.encode(query, "UTF-8") + "&artistCount=5&albumCount=10&songCount=25";
-                JSONObject resp = fetchJson(buildUrl("search3", q));
+                String enc = URLEncoder.encode(query, "UTF-8");
+                JSONArray alArr = fetchApiArray("/api/album?_start=0&_end=15&_sort=name&_order=ASC&name=" + enc);
+                JSONArray sgArr = fetchApiArray("/api/song?_start=0&_end=30&_sort=title&_order=ASC&title=" + enc);
                 List<Models.Album> albums = new ArrayList<>();
                 List<Models.Song> songs = new ArrayList<>();
-                JSONObject res = resp.optJSONObject("searchResult3");
-                JSONArray al = optArray(res, "album");
-                for (int i = 0; i < al.length(); i++) albums.add(parseAlbum(al.getJSONObject(i)));
-                JSONArray sg = optArray(res, "song");
-                for (int i = 0; i < sg.length(); i++) songs.add(parseSong(sg.getJSONObject(i)));
+                for (int i = 0; i < alArr.length(); i++) albums.add(parseAlbum(alArr.getJSONObject(i)));
+                for (int i = 0; i < sgArr.length(); i++) songs.add(parseSong(sgArr.getJSONObject(i)));
                 mainHandler.post(() -> cb.onSuccess(new Models.SearchResult(albums, songs)));
             } catch (Exception e) {
                 mainHandler.post(() -> cb.onError("Búsqueda: " + (e.getMessage() != null ? e.getMessage() : "Error")));
@@ -305,26 +308,66 @@ public class SubsonicClient {
         });
     }
 
+    public void fetchRawDiagnostics(String samplePlaylistId, Callback<String> cb) {
+        executor.execute(() -> {
+            StringBuilder out = new StringBuilder();
+            String[] tests = new String[] {
+                "/api/album?_start=0&_end=2&_sort=name&_order=ASC",
+                "/api/song?_start=0&_end=2&_sort=title&_order=ASC",
+                "/api/playlist?_start=0&_end=2&_sort=name&_order=ASC"
+            };
+            for (String path : tests) {
+                try {
+                    String raw = fetchApiRaw(path, true);
+                    if (raw.length() > 350) raw = raw.substring(0, 350) + "...";
+                    out.append("=== ").append(path).append(" ===\n").append(raw).append("\n\n");
+                } catch (Exception e) {
+                    out.append("=== ").append(path).append(" ERROR ===\n").append(e.getMessage()).append("\n\n");
+                }
+            }
+            if (samplePlaylistId != null && !samplePlaylistId.isEmpty()) {
+                try {
+                    String path = "/api/playlist/" + URLEncoder.encode(samplePlaylistId, "UTF-8") + "/tracks?_start=0&_end=2&_sort=id&_order=ASC";
+                    String raw = fetchApiRaw(path, true);
+                    if (raw.length() > 400) raw = raw.substring(0, 400) + "...";
+                    out.append("=== playlist tracks ===\n").append(raw).append("\n");
+                } catch (Exception e) {
+                    out.append("=== playlist tracks ERROR ===\n").append(e.getMessage()).append("\n");
+                }
+            }
+            mainHandler.post(() -> cb.onSuccess(out.toString()));
+        });
+    }
+
     private Models.Album parseAlbum(JSONObject o) {
+        String id = o.optString("id");
+        String artist = o.optString("albumArtist", "");
+        if (artist.isEmpty()) artist = o.optString("artist", "Artista desconocido");
+        int year = o.optInt("maxYear", o.optInt("minYear", 0));
         return new Models.Album(
-            o.optString("id"),
+            id,
             o.optString("name", "Álbum"),
-            o.optString("artist", "Artista desconocido"),
-            o.optString("coverArt", ""),
-            o.optInt("year", 0),
+            artist,
+            id.isEmpty() ? "" : "al-" + id,
+            year,
             o.optInt("songCount", 0)
         );
     }
 
     private Models.Song parseSong(JSONObject o) {
+        String id = o.optString("mediaFileId", "");
+        if (id.isEmpty()) id = o.optString("id");
+        String albumId = o.optString("albumId", "");
+        String cover = albumId.isEmpty() ? id : "al-" + albumId;
+        int dur = (int) Math.round(o.optDouble("duration", 0));
         return new Models.Song(
-            o.optString("id"),
+            id,
             o.optString("title", "Sin título"),
             o.optString("artist", "Artista desconocido"),
             o.optString("album", ""),
-            o.optString("coverArt", ""),
-            o.optInt("duration", 0),
-            o.optInt("track", 0)
+            cover,
+            dur,
+            o.optInt("trackNumber", 0)
         );
     }
 }

@@ -498,7 +498,6 @@ public class MainActivity extends AppCompatActivity {
                 pbGlobal.setVisibility(View.GONE);
                 if (result.isEmpty()) {
                     Toast.makeText(MainActivity.this, "Playlist vacía (0 canciones recibidas de " + playlist.songCount + ")", Toast.LENGTH_LONG).show();
-                    showDiagnosticsDialog(playlist.id);
                 }
             }
             @Override

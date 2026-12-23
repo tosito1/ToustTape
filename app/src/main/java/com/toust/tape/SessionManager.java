@@ -8,6 +8,9 @@ public class SessionManager {
     private static final String KEY_URL = "server_url";
     private static final String KEY_USER = "username";
     private static final String KEY_PASS = "password";
+    private static final String KEY_TOKEN = "jwt_token";
+    private static final String KEY_SUB_TOKEN = "subsonic_token";
+    private static final String KEY_SUB_SALT = "subsonic_salt";
 
     private final SharedPreferences prefs;
 
@@ -34,6 +37,14 @@ public class SessionManager {
             .apply();
     }
 
+    public void saveTokens(String jwtToken, String subsonicToken, String subsonicSalt) {
+        prefs.edit()
+            .putString(KEY_TOKEN, jwtToken != null ? jwtToken : "")
+            .putString(KEY_SUB_TOKEN, subsonicToken != null ? subsonicToken : "")
+            .putString(KEY_SUB_SALT, subsonicSalt != null ? subsonicSalt : "")
+            .apply();
+    }
+
     public void clear() {
         prefs.edit().clear().apply();
     }
@@ -48,5 +59,17 @@ public class SessionManager {
 
     public String getPassword() {
         return prefs.getString(KEY_PASS, "");
+    }
+
+    public String getJwtToken() {
+        return prefs.getString(KEY_TOKEN, "");
+    }
+
+    public String getSubsonicToken() {
+        return prefs.getString(KEY_SUB_TOKEN, "");
+    }
+
+    public String getSubsonicSalt() {
+        return prefs.getString(KEY_SUB_SALT, "");
     }
 }
