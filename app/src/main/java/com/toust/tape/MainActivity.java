@@ -189,6 +189,13 @@ public class MainActivity extends AppCompatActivity {
         public void onRepeatModeChanged(int repeatMode) {
             syncPlayerUi();
         }
+
+        @Override
+        public void onPlaybackStateChanged(int playbackState) {
+            if (playbackState == Player.STATE_ENDED && activeQueueIndex + 1 < activeQueue.size()) {
+                playSongAtActiveIndex(activeQueueIndex + 1);
+            }
+        }
     };
 
     private void bindViews() {
@@ -303,7 +310,9 @@ public class MainActivity extends AppCompatActivity {
 
         btnMiniPlayPause.setOnClickListener(v -> togglePlayPause());
         btnMiniNext.setOnClickListener(v -> {
-            if (player != null && player.hasNextMediaItem()) player.seekToNextMediaItem();
+            if (activeQueueIndex + 1 < activeQueue.size()) {
+                playSongAtActiveIndex(activeQueueIndex + 1);
+            }
         });
         miniPlayer.setOnClickListener(v -> showNowPlayingSheet());
 
@@ -514,27 +523,63 @@ public class MainActivity extends AppCompatActivity {
         showTab(currentTabId);
     }
 
+    private List<Models.Song> activeQueue = new ArrayList<>();
+    private int activeQueueIndex = -1;
+
     private void playQueue(List<Models.Song> queue, int startIndex) {
         if (player == null || queue == null || queue.isEmpty()) return;
-        List<MediaItem> mediaItems = new ArrayList<>();
-        for (Models.Song s : queue) {
-            String coverUrl = client.getCoverArtUrl(s.coverArt, 600);
-            MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                .setTitle(s.title)
-                .setArtist(s.artist)
-                .setAlbumTitle(s.album);
-            if (coverUrl != null && !coverUrl.isEmpty()) {
-                meta.setArtworkUri(Uri.parse(coverUrl));
-            }
-            MediaItem item = new MediaItem.Builder()
-                .setMediaId(s.id)
-                .setUri(client.getStreamUrl(s.id))
-                .setMediaMetadata(meta.build())
-                .build();
-            mediaItems.add(item);
+        activeQueue = new ArrayList<>(queue);
+        activeQueueIndex = Math.max(0, Math.min(startIndex, activeQueue.size() - 1));
+        playSongAtActiveIndex(activeQueueIndex);
+    }
+
+    private void playSongAtActiveIndex(int index) {
+        if (player == null || activeQueue.isEmpty() || index < 0 || index >= activeQueue.size()) return;
+        activeQueueIndex = index;
+        Models.Song s = activeQueue.get(index);
+
+        if (s.id != null && s.id.startsWith("yt:")) {
+            String videoId = s.id.substring(3);
+            startStream(s.title, s.artist, s.album, s.coverArt, client.getDiscoveryStreamUrl(videoId));
+            return;
         }
-        int safeIndex = Math.max(0, Math.min(startIndex, mediaItems.size() - 1));
-        player.setMediaItems(mediaItems, safeIndex, 0L);
+
+        String query = (s.title + " " + s.artist).trim();
+        Toast.makeText(this, "Buscando audio: " + s.title + "...", Toast.LENGTH_SHORT).show();
+        client.resolveOnlineTrack(query, new SubsonicClient.Callback<org.json.JSONObject>() {
+            @Override
+            public void onSuccess(org.json.JSONObject obj) {
+                String videoId = obj.optString("id", "");
+                String thumb = obj.optString("thumbnail", s.coverArt);
+                if (videoId.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "No se encontró stream para " + s.title, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                startStream(s.title, s.artist, s.album, thumb, client.getDiscoveryStreamUrl(videoId));
+            }
+
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, "Error audio: " + message, Toast.LENGTH_LONG).show();
+            }
+        });
+    }
+
+    private void startStream(String title, String artist, String album, String coverUrl, String streamUrl) {
+        if (player == null || streamUrl == null || streamUrl.isEmpty()) return;
+        MediaMetadata.Builder meta = new MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album);
+        if (coverUrl != null && !coverUrl.isEmpty()) {
+            meta.setArtworkUri(Uri.parse(coverUrl));
+        }
+        MediaItem item = new MediaItem.Builder()
+            .setMediaId(streamUrl)
+            .setUri(streamUrl)
+            .setMediaMetadata(meta.build())
+            .build();
+        player.setMediaItem(item);
         player.prepare();
         player.play();
         syncPlayerUi();
@@ -611,9 +656,17 @@ public class MainActivity extends AppCompatActivity {
         ImageButton btnNext = sheet.findViewById(R.id.btnFullNext);
 
         btnFullPlayPause.setOnClickListener(v -> togglePlayPause());
-        btnPrev.setOnClickListener(v -> player.seekToPreviousMediaItem());
+        btnPrev.setOnClickListener(v -> {
+            if (activeQueueIndex - 1 >= 0) {
+                playSongAtActiveIndex(activeQueueIndex - 1);
+            } else if (player != null) {
+                player.seekTo(0);
+            }
+        });
         btnNext.setOnClickListener(v -> {
-            if (player.hasNextMediaItem()) player.seekToNextMediaItem();
+            if (activeQueueIndex + 1 < activeQueue.size()) {
+                playSongAtActiveIndex(activeQueueIndex + 1);
+            }
         });
         btnFullShuffle.setOnClickListener(v -> player.setShuffleModeEnabled(!player.getShuffleModeEnabled()));
         btnFullRepeat.setOnClickListener(v -> {

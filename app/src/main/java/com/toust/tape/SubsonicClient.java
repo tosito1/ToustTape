@@ -86,6 +86,9 @@ public class SubsonicClient {
 
     public String getCoverArtUrl(String coverArtId, int size) {
         if (coverArtId == null || coverArtId.isEmpty()) return null;
+        if (coverArtId.startsWith("http://") || coverArtId.startsWith("https://")) {
+            return coverArtId;
+        }
         try {
             return session.getServerUrl() + "/rest/getCoverArt.view?"
                 + buildSubsonicAuthQuery()
@@ -94,6 +97,46 @@ public class SubsonicClient {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    public String getDiscoveryStreamUrl(String videoId) {
+        try {
+            return session.getServerUrl() + "/discovery/stream/" + URLEncoder.encode(videoId, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public void resolveOnlineTrack(String query, Callback<JSONObject> cb) {
+        executor.execute(() -> {
+            try {
+                String path = "/discovery/resolve?q=" + URLEncoder.encode(query.trim(), "UTF-8");
+                String raw = fetchPublicRaw(path);
+                JSONObject obj = new JSONObject(raw);
+                mainHandler.post(() -> cb.onSuccess(obj));
+            } catch (Exception e) {
+                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "No se encontró el audio"));
+            }
+        });
+    }
+
+    private String fetchPublicRaw(String pathAndQuery) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(session.getServerUrl() + pathAndQuery).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(25000);
+        conn.setRequestMethod("GET");
+        int code = conn.getResponseCode();
+        if (code != 200) {
+            conn.disconnect();
+            throw new Exception("HTTP " + code + " en " + pathAndQuery);
+        }
+        BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close();
+        conn.disconnect();
+        return sb.toString();
     }
 
     public String getStreamUrl(String songId) {
@@ -295,12 +338,38 @@ public class SubsonicClient {
         executor.execute(() -> {
             try {
                 String enc = URLEncoder.encode(query, "UTF-8");
-                JSONArray alArr = fetchApiArray("/api/album?_start=0&_end=15&_sort=name&_order=ASC&name=" + enc);
-                JSONArray sgArr = fetchApiArray("/api/song?_start=0&_end=30&_sort=title&_order=ASC&title=" + enc);
                 List<Models.Album> albums = new ArrayList<>();
                 List<Models.Song> songs = new ArrayList<>();
-                for (int i = 0; i < alArr.length(); i++) albums.add(parseAlbum(alArr.getJSONObject(i)));
-                for (int i = 0; i < sgArr.length(); i++) songs.add(parseSong(sgArr.getJSONObject(i)));
+
+                // Search online discovery first (returns real thumbnails + playable video IDs)
+                try {
+                    String rawDisc = fetchPublicRaw("/discovery/search?q=" + enc + "&limit=15");
+                    JSONObject discObj = new JSONObject(rawDisc);
+                    JSONArray resArr = discObj.optJSONArray("results");
+                    if (resArr != null) {
+                        for (int i = 0; i < resArr.length(); i++) {
+                            JSONObject o = resArr.getJSONObject(i);
+                            songs.add(new Models.Song(
+                                "yt:" + o.optString("id"),
+                                o.optString("title", "Sin título"),
+                                o.optString("artist", "Artista desconocido"),
+                                "Streaming",
+                                o.optString("thumbnail", ""),
+                                o.optInt("duration", 0),
+                                0
+                            ));
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+
+                // Also fetch matching albums from Navidrome
+                try {
+                    JSONArray alArr = fetchApiArray("/api/album?_start=0&_end=15&_sort=name&_order=ASC&name=" + enc);
+                    for (int i = 0; i < alArr.length(); i++) albums.add(parseAlbum(alArr.getJSONObject(i)));
+                } catch (Exception ignored) {
+                }
+
                 mainHandler.post(() -> cb.onSuccess(new Models.SearchResult(albums, songs)));
             } catch (Exception e) {
                 mainHandler.post(() -> cb.onError("Búsqueda: " + (e.getMessage() != null ? e.getMessage() : "Error")));
