@@ -24,6 +24,9 @@ public class SubsonicClient {
 
     private final SessionManager session;
     private final ExecutorService executor = Executors.newFixedThreadPool(4);
+    private final ExecutorService thumbExecutor = Executors.newFixedThreadPool(2);
+    private final java.util.concurrent.ConcurrentHashMap<String, JSONObject> resolveCache =
+        new java.util.concurrent.ConcurrentHashMap<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final SecureRandom random = new SecureRandom();
 
@@ -108,14 +111,60 @@ public class SubsonicClient {
     }
 
     public void resolveOnlineTrack(String query, Callback<JSONObject> cb) {
+        String key = query.trim().toLowerCase();
+        JSONObject cached = resolveCache.get(key);
+        if (cached != null) {
+            mainHandler.post(() -> cb.onSuccess(cached));
+            return;
+        }
         executor.execute(() -> {
             try {
                 String path = "/discovery/resolve?q=" + URLEncoder.encode(query.trim(), "UTF-8");
                 String raw = fetchPublicRaw(path);
                 JSONObject obj = new JSONObject(raw);
+                resolveCache.put(key, obj);
                 mainHandler.post(() -> cb.onSuccess(obj));
             } catch (Exception e) {
                 mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "No se encontró el audio"));
+            }
+        });
+    }
+
+    public String getCachedThumbnail(String query) {
+        if (query == null) return null;
+        JSONObject cached = resolveCache.get(query.trim().toLowerCase());
+        if (cached == null) return null;
+        String thumb = cached.optString("thumbnail", "");
+        return thumb.isEmpty() ? null : thumb;
+    }
+
+    public void resolveThumbnailAsync(String query, Callback<String> cb) {
+        String key = query.trim().toLowerCase();
+        JSONObject cached = resolveCache.get(key);
+        if (cached != null) {
+            String thumb = cached.optString("thumbnail", "");
+            if (!thumb.isEmpty()) {
+                mainHandler.post(() -> cb.onSuccess(thumb));
+            }
+            return;
+        }
+        thumbExecutor.execute(() -> {
+            try {
+                JSONObject again = resolveCache.get(key);
+                if (again != null) {
+                    String thumb = again.optString("thumbnail", "");
+                    if (!thumb.isEmpty()) mainHandler.post(() -> cb.onSuccess(thumb));
+                    return;
+                }
+                String path = "/discovery/resolve?q=" + URLEncoder.encode(query.trim(), "UTF-8");
+                String raw = fetchPublicRaw(path);
+                JSONObject obj = new JSONObject(raw);
+                resolveCache.put(key, obj);
+                String thumb = obj.optString("thumbnail", "");
+                if (!thumb.isEmpty()) {
+                    mainHandler.post(() -> cb.onSuccess(thumb));
+                }
+            } catch (Exception ignored) {
             }
         });
     }

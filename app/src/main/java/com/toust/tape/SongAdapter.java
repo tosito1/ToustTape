@@ -47,8 +47,28 @@ public class SongAdapter extends RecyclerView.Adapter<SongAdapter.VH> {
         h.tvTitle.setText(s.title);
         h.tvArtist.setText(s.artist);
         h.tvDuration.setText(s.formattedDuration());
-        String coverUrl = client.getCoverArtUrl(s.coverArt, 180);
-        ImageLoader.getInstance().load(coverUrl, h.ivCover, R.drawable.ic_album_placeholder);
+
+        if (s.coverArt != null && (s.coverArt.startsWith("http://") || s.coverArt.startsWith("https://"))) {
+            ImageLoader.getInstance().load(s.coverArt, h.ivCover, R.drawable.ic_album_placeholder);
+        } else {
+            String query = (s.title + " " + s.artist).trim();
+            String cachedThumb = client.getCachedThumbnail(query);
+            if (cachedThumb != null) {
+                ImageLoader.getInstance().load(cachedThumb, h.ivCover, R.drawable.ic_album_placeholder);
+            } else {
+                h.ivCover.setImageResource(R.drawable.ic_album_placeholder);
+                h.ivCover.setTag("q:" + query);
+                client.resolveThumbnailAsync(query, new SubsonicClient.Callback<String>() {
+                    @Override
+                    public void onSuccess(String thumbUrl) {
+                        if (("q:" + query).equals(h.ivCover.getTag())) {
+                            ImageLoader.getInstance().load(thumbUrl, h.ivCover, R.drawable.ic_album_placeholder);
+                        }
+                    }
+                    @Override public void onError(String message) {}
+                });
+            }
+        }
         h.itemView.setOnClickListener(v -> listener.onClick(getItems(), h.getBindingAdapterPosition()));
     }
 
