@@ -83,7 +83,7 @@
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvRecentAlbums"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="196dp"
                     android:clipToPadding="false"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp" />
@@ -103,7 +103,7 @@
                 <androidx.recyclerview.widget.RecyclerView
                     android:id="@+id/rvNewestAlbums"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="196dp"
                     android:clipToPadding="false"
                     android:paddingStart="12dp"
                     android:paddingEnd="12dp" />
@@ -175,7 +175,7 @@
                     <androidx.recyclerview.widget.RecyclerView
                         android:id="@+id/rvSearchAlbums"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
+                        android:layout_height="196dp"
                         android:clipToPadding="false"
                         android:paddingStart="12dp"
                         android:paddingEnd="12dp" />

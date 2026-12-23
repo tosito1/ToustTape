@@ -275,6 +275,11 @@ public class MainActivity extends AppCompatActivity {
         });
 
         TextInputEditText etSearch = findViewById(R.id.etSearch);
+        etSearch.setOnEditorActionListener((v, actionId, event) -> {
+            String q = v.getText() != null ? v.getText().toString().trim() : "";
+            if (!q.isEmpty()) performSearch(q);
+            return true;
+        });
         etSearch.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
@@ -337,13 +342,28 @@ public class MainActivity extends AppCompatActivity {
         client.getAlbumList("recent", 15, new SubsonicClient.Callback<List<Models.Album>>() {
             @Override
             public void onSuccess(List<Models.Album> result) {
-                recentAdapter.setItems(result);
-                pbGlobal.setVisibility(View.GONE);
+                if (result.isEmpty()) {
+                    client.getAlbumList("random", 15, new SubsonicClient.Callback<List<Models.Album>>() {
+                        @Override
+                        public void onSuccess(List<Models.Album> fallback) {
+                            recentAdapter.setItems(fallback);
+                            pbGlobal.setVisibility(View.GONE);
+                        }
+                        @Override
+                        public void onError(String message) {
+                            pbGlobal.setVisibility(View.GONE);
+                            Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } else {
+                    recentAdapter.setItems(result);
+                    pbGlobal.setVisibility(View.GONE);
+                }
             }
             @Override
             public void onError(String message) {
                 pbGlobal.setVisibility(View.GONE);
-                Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
             }
         });
 
@@ -352,7 +372,10 @@ public class MainActivity extends AppCompatActivity {
             public void onSuccess(List<Models.Album> result) {
                 newestAdapter.setItems(result);
             }
-            @Override public void onError(String message) {}
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
         });
 
         client.getRandomSongs(20, new SubsonicClient.Callback<List<Models.Song>>() {
@@ -360,7 +383,10 @@ public class MainActivity extends AppCompatActivity {
             public void onSuccess(List<Models.Song> result) {
                 quickMixAdapter.setItems(result);
             }
-            @Override public void onError(String message) {}
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
         });
     }
 
@@ -404,8 +430,14 @@ public class MainActivity extends AppCompatActivity {
             public void onSuccess(Models.SearchResult result) {
                 searchAlbumAdapter.setItems(result.albums);
                 searchSongAdapter.setItems(result.songs);
+                if (result.albums.isEmpty() && result.songs.isEmpty()) {
+                    Toast.makeText(MainActivity.this, "Sin resultados para \"" + query + "\"", Toast.LENGTH_SHORT).show();
+                }
             }
-            @Override public void onError(String message) {}
+            @Override
+            public void onError(String message) {
+                Toast.makeText(MainActivity.this, message, Toast.LENGTH_LONG).show();
+            }
         });
     }
 

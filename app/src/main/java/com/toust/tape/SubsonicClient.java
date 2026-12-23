@@ -76,8 +76,19 @@ public class SubsonicClient {
 
     private String buildUrl(String endpoint, String extraQuery) {
         String base = session.getServerUrl();
+        String ep = endpoint.endsWith(".view") ? endpoint : endpoint + ".view";
         String auth = buildAuthQuery(base, session.getUsername(), session.getPassword());
-        return base + "/rest/" + endpoint + "?" + auth + (extraQuery != null && !extraQuery.isEmpty() ? "&" + extraQuery : "");
+        return base + "/rest/" + ep + "?" + auth + (extraQuery != null && !extraQuery.isEmpty() ? "&" + extraQuery : "");
+    }
+
+    private JSONArray optArray(JSONObject parent, String key) {
+        JSONArray result = new JSONArray();
+        if (parent == null || !parent.has(key)) return result;
+        JSONArray arr = parent.optJSONArray(key);
+        if (arr != null) return arr;
+        JSONObject obj = parent.optJSONObject(key);
+        if (obj != null) result.put(obj);
+        return result;
     }
 
     public String getCoverArtUrl(String coverArtId, int size) {
@@ -134,7 +145,7 @@ public class SubsonicClient {
                 if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
                     cleanUrl = "http://" + cleanUrl;
                 }
-                String url = cleanUrl + "/rest/ping?" + buildAuthQuery(cleanUrl, user.trim(), pass);
+                String url = cleanUrl + "/rest/ping.view?" + buildAuthQuery(cleanUrl, user.trim(), pass);
                 fetchJson(url);
                 mainHandler.post(() -> cb.onSuccess(true));
             } catch (Exception e) {
@@ -149,17 +160,21 @@ public class SubsonicClient {
                 JSONObject resp = fetchJson(buildUrl("getAlbumList2", "type=" + type + "&size=" + size));
                 List<Models.Album> list = new ArrayList<>();
                 JSONObject albumList = resp.optJSONObject("albumList2");
-                if (albumList != null) {
-                    JSONArray arr = albumList.optJSONArray("album");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            list.add(parseAlbum(arr.getJSONObject(i)));
-                        }
+                JSONArray arr = optArray(albumList, "album");
+                for (int i = 0; i < arr.length(); i++) {
+                    list.add(parseAlbum(arr.getJSONObject(i)));
+                }
+                if (list.isEmpty()) {
+                    JSONObject resp1 = fetchJson(buildUrl("getAlbumList", "type=" + type + "&size=" + size));
+                    JSONObject albumList1 = resp1.optJSONObject("albumList");
+                    JSONArray arr1 = optArray(albumList1, "album");
+                    for (int i = 0; i < arr1.length(); i++) {
+                        list.add(parseAlbum(arr1.getJSONObject(i)));
                     }
                 }
                 mainHandler.post(() -> cb.onSuccess(list));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error al cargar álbumes"));
+                mainHandler.post(() -> cb.onError("Álbumes (" + type + "): " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
@@ -170,17 +185,13 @@ public class SubsonicClient {
                 JSONObject resp = fetchJson(buildUrl("getAlbum", "id=" + URLEncoder.encode(albumId, "UTF-8")));
                 List<Models.Song> songs = new ArrayList<>();
                 JSONObject album = resp.optJSONObject("album");
-                if (album != null) {
-                    JSONArray arr = album.optJSONArray("song");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            songs.add(parseSong(arr.getJSONObject(i)));
-                        }
-                    }
+                JSONArray arr = optArray(album, "song");
+                for (int i = 0; i < arr.length(); i++) {
+                    songs.add(parseSong(arr.getJSONObject(i)));
                 }
                 mainHandler.post(() -> cb.onSuccess(songs));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error al cargar canciones"));
+                mainHandler.post(() -> cb.onError("Canciones del álbum: " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
@@ -191,17 +202,13 @@ public class SubsonicClient {
                 JSONObject resp = fetchJson(buildUrl("getRandomSongs", "size=" + size));
                 List<Models.Song> songs = new ArrayList<>();
                 JSONObject randomSongs = resp.optJSONObject("randomSongs");
-                if (randomSongs != null) {
-                    JSONArray arr = randomSongs.optJSONArray("song");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            songs.add(parseSong(arr.getJSONObject(i)));
-                        }
-                    }
+                JSONArray arr = optArray(randomSongs, "song");
+                for (int i = 0; i < arr.length(); i++) {
+                    songs.add(parseSong(arr.getJSONObject(i)));
                 }
                 mainHandler.post(() -> cb.onSuccess(songs));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error al cargar canciones"));
+                mainHandler.post(() -> cb.onError("Mix rápido: " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
@@ -212,23 +219,19 @@ public class SubsonicClient {
                 JSONObject resp = fetchJson(buildUrl("getPlaylists", ""));
                 List<Models.Playlist> list = new ArrayList<>();
                 JSONObject playlists = resp.optJSONObject("playlists");
-                if (playlists != null) {
-                    JSONArray arr = playlists.optJSONArray("playlist");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            JSONObject o = arr.getJSONObject(i);
-                            list.add(new Models.Playlist(
-                                o.optString("id"),
-                                o.optString("name", "Playlist"),
-                                o.optInt("songCount", 0),
-                                o.optString("coverArt", "")
-                            ));
-                        }
-                    }
+                JSONArray arr = optArray(playlists, "playlist");
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    list.add(new Models.Playlist(
+                        o.optString("id"),
+                        o.optString("name", "Playlist"),
+                        o.optInt("songCount", 0),
+                        o.optString("coverArt", "")
+                    ));
                 }
                 mainHandler.post(() -> cb.onSuccess(list));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error al cargar playlists"));
+                mainHandler.post(() -> cb.onError("Playlists: " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
@@ -239,17 +242,13 @@ public class SubsonicClient {
                 JSONObject resp = fetchJson(buildUrl("getPlaylist", "id=" + URLEncoder.encode(playlistId, "UTF-8")));
                 List<Models.Song> songs = new ArrayList<>();
                 JSONObject playlist = resp.optJSONObject("playlist");
-                if (playlist != null) {
-                    JSONArray arr = playlist.optJSONArray("entry");
-                    if (arr != null) {
-                        for (int i = 0; i < arr.length(); i++) {
-                            songs.add(parseSong(arr.getJSONObject(i)));
-                        }
-                    }
+                JSONArray arr = optArray(playlist, "entry");
+                for (int i = 0; i < arr.length(); i++) {
+                    songs.add(parseSong(arr.getJSONObject(i)));
                 }
                 mainHandler.post(() -> cb.onSuccess(songs));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error al cargar playlist"));
+                mainHandler.post(() -> cb.onError("Canciones de playlist: " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
@@ -262,19 +261,13 @@ public class SubsonicClient {
                 List<Models.Album> albums = new ArrayList<>();
                 List<Models.Song> songs = new ArrayList<>();
                 JSONObject res = resp.optJSONObject("searchResult3");
-                if (res != null) {
-                    JSONArray al = res.optJSONArray("album");
-                    if (al != null) {
-                        for (int i = 0; i < al.length(); i++) albums.add(parseAlbum(al.getJSONObject(i)));
-                    }
-                    JSONArray sg = res.optJSONArray("song");
-                    if (sg != null) {
-                        for (int i = 0; i < sg.length(); i++) songs.add(parseSong(sg.getJSONObject(i)));
-                    }
-                }
+                JSONArray al = optArray(res, "album");
+                for (int i = 0; i < al.length(); i++) albums.add(parseAlbum(al.getJSONObject(i)));
+                JSONArray sg = optArray(res, "song");
+                for (int i = 0; i < sg.length(); i++) songs.add(parseSong(sg.getJSONObject(i)));
                 mainHandler.post(() -> cb.onSuccess(new Models.SearchResult(albums, songs)));
             } catch (Exception e) {
-                mainHandler.post(() -> cb.onError(e.getMessage() != null ? e.getMessage() : "Error en la búsqueda"));
+                mainHandler.post(() -> cb.onError("Búsqueda: " + (e.getMessage() != null ? e.getMessage() : "Error")));
             }
         });
     }
