@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+def navidromeUrl = project.findProperty("NAVIDROME_URL") ?: "https://musica.tudominio.com"
+
+android {
+    namespace 'com.toust.tape'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.toust.tape"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+
+        buildConfigField "String", "NAVIDROME_URL", "\"${navidromeUrl}\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.core:core:1.13.1'
+}
